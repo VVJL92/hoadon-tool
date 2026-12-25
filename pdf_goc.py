@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 CFG_VER = 1
-BAN = 2                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
+BAN = 3                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
 AUTO = {"misa", "bkav", "minvoice", "ipos"}                 # tải tự động, không cần captcha
 CAPTCHA = {"vnpt", "easyinvoice", "viettel", "ht", "petrolimex"}           # cần người dùng giải captcha (giai đoạn 2, 3)
 TEN_NGAN = {"misa": "MISA", "bkav": "BKAV", "minvoice": "M-invoice", "ipos": "iPOS", "vnpt": "VNPT", "easyinvoice": "EasyInvoice", "viettel": "Viettel", "ht": "HT", "petrolimex": "Petrolimex", "fptshop": "FPT Shop"}
@@ -305,6 +305,10 @@ def read_info(raw, ncc_idx):
         info["ncc"], info["ncc_ten"], info["doan"] = "fptshop", "FPT Shop", False
         info["ly_do"] = ("cần Mã nhận hóa đơn in trên PDF hoặc số điện thoại lúc mua, XML trang thuế không có. "
                          "Tải tay tại hddt.fptshop.com.vn, đặt cùng tên với file XML")
+    if not info["ncc"] and re.sub(r"\D", "", tcgp).startswith("0100686209"):       # MobiFone Invoice: tra bằng Mã nhận hóa đơn chỉ in trên PDF
+        info["ncc_ten"] = "MobiFone Invoice"
+        info["ly_do"] = ("cần Mã nhận hóa đơn in trên PDF, XML trang thuế không có. "
+                         "Tải tay tại tracuuhoadon.mobifoneinvoice.vn, đặt cùng tên với file XML")
     if is_petrolimex(info.get("tenb")) and (not info["ncc"] or (info["ncc"] == "vnpt" and (info["kh"] or "").upper().startswith("K"))):      # Petrolimex (kể cả XML ghi VNPT) tra ở trang riêng hoadon.petrolimex.com.vn
         info["ncc"], info["ncc_ten"], info["doan"] = "petrolimex", TEN_NGAN["petrolimex"], False
     sb = (ncc_idx.get("_nguoi_ban") or {}).get(re.sub(r"\D", "", info["mstb"]))
@@ -319,7 +323,7 @@ def read_info(raw, ncc_idx):
     elif n == "bkav":
         info["code"] = did if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", did or "") else ""
     elif n == "minvoice":
-        info["code"] = kv.get("mãtracứu") or kv.get("matracuu") or ""
+        info["code"] = kv.get("mãtracứu") or kv.get("matracuu") or kv.get("sốbảomật") or kv.get("sobaomat") or ""     # bản M-invoice mới ghi "Số bảo mật"
     elif n in ("ipos", "easyinvoice"):
         info["code"] = kv.get("fkey", ""); info["portal"] = kv.get("portallink", "")
         if n == "easyinvoice" and not info["portal"] and info.get("link"): info["portal"] = info["link"]
