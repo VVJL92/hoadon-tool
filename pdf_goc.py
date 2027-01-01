@@ -15,13 +15,15 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-CFG_VER = 1
-BAN = 4                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
-AUTO = {"misa", "bkav", "minvoice", "ipos"}                 # tải tự động, không cần captcha
-CAPTCHA = {"vnpt", "easyinvoice", "viettel", "ht", "petrolimex"}           # cần người dùng giải captcha (giai đoạn 2, 3)
-TEN_NGAN = {"misa": "MISA", "bkav": "BKAV", "minvoice": "M-invoice", "ipos": "iPOS", "vnpt": "VNPT", "easyinvoice": "EasyInvoice", "viettel": "Viettel", "ht": "HT", "petrolimex": "Petrolimex", "fptshop": "FPT Shop"}
+CFG_VER = 2                                                # bản 5: thêm VN-Invoice, HILO, FAST, Thế Giới Di Động
+BAN = 5                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
+AUTO = {"misa", "bkav", "minvoice", "ipos", "vninvoice", "hilo"}                 # tải tự động, không cần captcha
+CAPTCHA = {"vnpt", "easyinvoice", "viettel", "ht", "petrolimex", "fast", "tgdd"}           # cần người dùng giải captcha (giai đoạn 2, 3)
+TEN_NGAN = {"misa": "MISA", "bkav": "BKAV", "minvoice": "M-invoice", "ipos": "iPOS", "vnpt": "VNPT", "easyinvoice": "EasyInvoice", "viettel": "Viettel", "ht": "HT", "petrolimex": "Petrolimex", "fptshop": "FPT Shop",
+            "vninvoice": "VN-Invoice", "hilo": "HILO", "fast": "FAST", "tgdd": "Thế Giới Di Động"}
 CACH_TAI = {"0101243150": "misa", "0101360697": "bkav", "0106026495": "minvoice", "0104789847": "ipos",
-            "0100684378": "vnpt", "0105987432": "easyinvoice", "0100109106": "viettel", "0315638251": "ht"}
+            "0100684378": "vnpt", "0105987432": "easyinvoice", "0100109106": "viettel", "0315638251": "ht",
+            "0101352495": "vninvoice", "0106713804": "hilo", "0100727825": "fast", "0306731335": "tgdd"}
 
 # Danh sách 139 tổ chức cung cấp giải pháp HĐĐT (Tổng cục Thuế, cập nhật 12/11/2026): [MST, tên, trang tra cứu, MST khác in trên PDF]
 NCC_139 = [
@@ -164,6 +166,7 @@ NCC_139 = [
     ["0111083957", "Công ty TNHH Công nghệ mới ATC", "", ""],
     ["0111566224", "Công ty CP JDX Group", "", ""],
     ["0317587186", "Công ty TNHH Cửa hàng thông minh", "", ""],
+    ["0306731335", "Hóa đơn điện tử Thế Giới Di Động / Điện Máy Xanh", "https://hddt.thegioididong.com", ""],
 ]
 
 
@@ -187,7 +190,7 @@ def default_config():
                    "ten_ngan": TEN_NGAN.get(CACH_TAI.get(mst, ""), ""), "cach_tai": CACH_TAI.get(mst, ""), "tra_cuu": url})
     return {"phien_ban": CFG_VER,
             "huong_dan": "Danh sách nhà cung cấp hóa đơn điện tử. mst = MST tổ chức cung cấp giải pháp (thẻ MSTTCGP trong XML). "
-                         "cach_tai: misa, bkav, minvoice, ipos (tự động); vnpt, easyinvoice, viettel, ht (cần captcha); để trống = chưa hỗ trợ. "
+                         "cach_tai: misa, bkav, minvoice, ipos, vninvoice, hilo (tự động); vnpt, easyinvoice, viettel, ht, fast, tgdd (cần captcha); để trống = chưa hỗ trợ. "
                          "Có thể thêm nhà cung cấp mới vào cuối danh sách. Xóa file này để tool tạo lại bản mặc định.",
             "nha_cung_cap": ds}
 
@@ -290,6 +293,10 @@ def read_info(raw, ncc_idx):
     x = ncc_idx.get(re.sub(r"\D", "", tcgp)[:10]) if tcgp else None
     if x:
         info["ncc"] = x.get("cach_tai") or ""; info["ncc_ten"] = x.get("ten_ngan") or x.get("ten") or tcgp
+        k0 = CACH_TAI.get(re.sub(r"\D", "", tcgp)[:10], "")
+        if not info["ncc"] and k0: info["ncc"], info["ncc_ten"] = k0, TEN_NGAN[k0]      # file cấu hình cũ chưa có nhà này
+    elif CACH_TAI.get(re.sub(r"\D", "", tcgp)[:10]):
+        info["ncc"] = CACH_TAI[re.sub(r"\D", "", tcgp)[:10]]; info["ncc_ten"] = TEN_NGAN[info["ncc"]]
     else:      # XML không ghi MSTTCGP: đoán theo các trường riêng của từng nhà cung cấp
         portal = kv.get("portallink", "")
         if "transactionid" in kv: info["ncc"] = "misa"
@@ -310,6 +317,7 @@ def read_info(raw, ncc_idx):
         info["ly_do"] = ("cần Mã nhận hóa đơn in trên PDF, XML trang thuế không có. "
                          "Tải tay tại tracuuhoadon.mobifoneinvoice.vn, đặt cùng tên với file XML")
     if is_petrolimex(info.get("tenb")) and (not info["ncc"] or (info["ncc"] == "vnpt" and (info["kh"] or "").upper().startswith("K"))):      # Petrolimex (kể cả XML ghi VNPT) tra ở trang riêng hoadon.petrolimex.com.vn
+        info["_plx_vnpt"] = info["ncc"] == "vnpt"         # XML ghi VNPT: thử trang VNPT của người bán trước (vd. Vận tải Petrolimex Nghệ Tĩnh)
         info["ncc"], info["ncc_ten"], info["doan"] = "petrolimex", TEN_NGAN["petrolimex"], False
     sb = (ncc_idx.get("_nguoi_ban") or {}).get(re.sub(r"\D", "", info["mstb"]))
     if sb and sb.get("nguon") in ("trang thuế", "đoán") and info["ncc"] and info["ncc"] != sb.get("cach_tai"):
@@ -331,11 +339,22 @@ def read_info(raw, ncc_idx):
         info["code"] = kv.get("mãsốbímật", "")
     elif n == "ht":
         info["code"] = kv.get("mtcuu", ""); info["portal"] = kv.get("ddtc", "") or info.get("link", "")
+    elif n == "vninvoice":
+        info["code"] = kv.get("mãbảomật") or kv.get("mabaomat") or kv.get("mãtracứu") or kv.get("matracuu") or ""
+        info["vn_id"] = re.sub(r"\D", "", did or "")
+        if info["code"] and not info["vn_id"]: info["code"] = ""
+    elif n == "hilo":
+        info["code"] = kv.get("fkey", "")
+    elif n == "fast":
+        info["code"] = kv.get("keysearch", "")
+    elif n == "tgdd":
+        info["code"] = re.sub(r"\D", "", t(nm, "SDThoai"))          # trang Thế Giới Di Động tra theo số điện thoại người mua + số hóa đơn
     if n in AUTO: info["loai"] = "auto" if info["code"] else "none"
     elif n in CAPTCHA: info["loai"] = "captcha" if (n in ("vnpt", "petrolimex") or info["code"]) else "none"     # VNPT tra theo số hóa đơn; nhà khác cần mã tra cứu
     else: info["loai"] = "none"
     if n in AUTO | CAPTCHA and n not in ("vnpt", "petrolimex") and not info["code"]:
         info["ly_do"] = "XML không có mã tra cứu (hay gặp ở hóa đơn máy tính tiền), trang tra cứu " + TEN_NGAN.get(n, n) + " chỉ tìm theo mã này"
+        if n == "tgdd": info["ly_do"] = "XML không có số điện thoại người mua, trang Thế Giới Di Động chỉ tra theo số điện thoại + số hóa đơn"
     return info
 
 
@@ -504,6 +523,9 @@ def ipos_args(html):
     m = re.search(r"ajxCall4Portal\(([^)]*)\)", html)
     if not m: return None
     a = re.findall(r"'([^']*)'", m.group(1))
+    kh = lambda x: re.fullmatch(r"[0-9]?[CK]\d{2}[A-Z0-9]{2,4}", (x or "").upper()) is not None
+    if len(a) >= 3 and kh(a[2]) and not (len(a) >= 4 and kh(a[3])):        # mẫu cũ, có thêm tham số phía sau (vd. HILO: '32783949','1','K26TDA','')
+        return {"id": a[0], "fkey": "", "pattern": a[1], "serial": a[2]}
     if len(a) >= 4: return {"id": a[0], "fkey": a[1], "pattern": a[2], "serial": a[3]}
     if len(a) == 3: return {"id": a[0], "fkey": "", "pattern": a[1], "serial": a[2]}
     return None
@@ -542,10 +564,15 @@ def get_ipos(pg, info):
     if not a:
         if re.search(r"captcha", html, re.I) and re.search(r"không hợp lệ|thất bại", html, re.I): raise CanCaptcha("iPOS đòi xác minh captcha")
         raise LoiTai("iPOS không tìm thấy hóa đơn theo mã trong XML")
+    return _ipos_tai(pg, info, a)
+
+
+def _ipos_tai(pg, info, a, ten="iPOS", cho=40):
+    """Đã có tham số hóa đơn trên trang kiểu iPOS: bấm Tải PDF; kẹt thì in bản xem hóa đơn ra PDF."""
     if not a["fkey"]: a["fkey"] = info["code"]
-    r = pg.evaluate(IPOS_JS, dict(a, cho=40))
-    if not r.get("err") and r.get("status") == 200: return base64.b64decode(r["b64"])
-    loi = r.get("err") or f"iPOS trả lỗi {r.get('status')}"
+    r = pg.evaluate(IPOS_JS, dict(a, cho=cho))
+    if not r.get("err") and r.get("status") == 200 and base64.b64decode(r["b64"][:8] or "")[:4] in (b"%PDF", b"PK\x03\x04"): return base64.b64decode(r["b64"])
+    loi = (r.get("err") or f"iPOS trả lỗi {r.get('status')}").replace("iPOS", ten)
     # Nút "Tải PDF" của iPOS hay bị kẹt ở bước tạo file: in bản xem hóa đơn (đúng mẫu của iPOS) ra PDF
     x = pg.evaluate(IPOS_XEM_JS, a)
     if not x.get("ok") or "<" not in x.get("html", ""): raise LoiTai(loi + "; xem hóa đơn cũng không được" + (f" ({x.get('msg')})" if x.get("msg") else ""))
@@ -554,7 +581,74 @@ def get_ipos(pg, info):
     return data
 
 
-GETTERS = {"misa": get_misa, "bkav": get_bkav, "minvoice": get_minvoice, "ipos": get_ipos}
+# ── HILO (T-VAN HILO 0106713804): người bán có trang tra cứu riêng, cùng phần mềm với iPOS. Mã = Fkey trong XML.
+#    Ahamove in trên hóa đơn «Tra cứu tại hoadon.ahamove.com». reCAPTCHA v3 ẩn (không phải gõ), như trang iPOS.
+HILO_HOST = {"0313506115": "https://hoadon.ahamove.com"}
+HILO_CHUNG = "https://tracuuhddt78.hilo.com.vn"
+HILO_TIM_JS = """async ({key}) => {
+  const f = [...document.forms].find(x => x.querySelector('[name=TokenReCaptcha]')) || document.querySelector('form:has([name=key])');
+  if (!f) return {err: 'trang tra cứu HILO đã đổi giao diện'};
+  let tok = (f.querySelector('[name=TokenReCaptcha]') || {}).value || '';
+  try {
+    const k = ([...document.scripts].map(x => x.src || '').join(' ').match(/render=([\\w-]{20,})/) || [])[1];
+    if (window.grecaptcha && k) tok = await new Promise(ok => grecaptcha.ready(() => grecaptcha.execute(k, {action: 'SearchInvoiceByFkeyTaxCode'}).then(ok, () => ok(tok))));
+  } catch (e) {}
+  const fd = new URLSearchParams(new FormData(f));
+  fd.set('TokenReCaptcha', tok); fd.set('key', key); if (!fd.get('Srid')) fd.set('Srid', '1');
+  const r = await fetch(f.getAttribute('action') || '/Invoice/search', {method: 'POST', body: fd, credentials: 'include'});
+  return {status: r.status, html: await r.text()};
+}"""
+
+
+def get_hilo(pg, info):
+    mst = re.sub(r"\D", "", info.get("mstb") or "")[:10]
+    hosts = [h for h in [(info.get("link") or "").rstrip("/"), HILO_HOST.get(mst, ""), HILO_CHUNG] if h]
+    loi = ""
+    for host in dict.fromkeys(hosts):
+        try:
+            _goto(pg, host + "/", timeout=45000)
+            pg.wait_for_selector("[name=TokenReCaptcha], [name=key]", state="attached", timeout=20000)
+        except Exception: loi = f"không mở được {host.split('//')[1]}"; continue
+        try: pg.wait_for_function("() => { const t = document.querySelector('[name=TokenReCaptcha]'); return !t || (t.value && t.value.length > 20) }", timeout=15000)
+        except Exception: pass
+        r = pg.evaluate(HILO_TIM_JS, {"key": info["code"]})
+        if r.get("err"): loi = r["err"]; continue
+        a = ipos_args(r.get("html") or "")
+        if not a:
+            loi = f"{host.split('//')[1]} không tìm thấy hóa đơn theo mã Fkey trong XML"; continue
+        return _ipos_tai(pg, info, a, ten="HILO", cho=25)
+    raise LoiTai("HILO: " + (loi or "không tra được") + ("" if mst in HILO_HOST else ". Người bán này có thể dùng trang tra cứu riêng (xem chân hóa đơn)"))
+
+
+# ── VN-Invoice (VNIS 0101352495, vd. Điện lực MIPEC): cổng tracuu.v50.vninvoice.vn. Tải PDF không cần captcha:
+#    gửi mẫu số, ký hiệu, số HĐ (8 chữ số), Id trong XML (DLHDon Id="Id-<số>"), MST người bán và «Mã bảo mật» trong XML.
+VNI_URL = "https://tracuu.v50.vninvoice.vn"
+VNI_API = "https://gateway.v50.vninvoice.vn/api/portal/PortalApiService/download/public/unofficial"
+VNI_JS = """async ({url, body}) => {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*'}, body: JSON.stringify(body)});
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+  return {status: r.status, j, t: j ? '' : t.slice(0, 200)};
+}"""
+
+
+def get_vninvoice(pg, info):
+    _open(pg, VNI_URL + "/", "vninvoice.vn")
+    try: mau = int(re.sub(r"\D", "", info.get("mau") or "1") or 1)
+    except ValueError: mau = 1
+    body = {"templateNo": mau, "serialNo": (info["kh"] or "").upper(), "invoiceNo": (info["so"] or "").lstrip("0").zfill(8),
+            "id": int(info["vn_id"]), "vnisType": 1, "sellerTaxCode": info["mstb"], "transactionId": info["code"]}
+    r = pg.evaluate(VNI_JS, {"url": VNI_API, "body": body})
+    j = r.get("j") or {}
+    if r.get("status") == 200 and j.get("fileBytes"):
+        return base64.b64decode(j["fileBytes"])
+    msg = ""
+    if isinstance(j, dict):
+        e = j.get("error")
+        msg = (e.get("message") if isinstance(e, dict) else e) or j.get("message") or ""
+    raise LoiTai("VN-Invoice: " + (msg or r.get("t") or f"không trả file PDF (mã {r.get('status')})"))
+
+
+GETTERS = {"misa": get_misa, "bkav": get_bkav, "minvoice": get_minvoice, "ipos": get_ipos, "vninvoice": get_vninvoice, "hilo": get_hilo}
 
 
 # ───────────── Nhà cung cấp cần captcha: tool điền sẵn, chụp ảnh mã, người dùng gõ ─────────────
@@ -647,6 +741,8 @@ def vnpt_slugs(ten):
             if core[:len(w)] == w and len(core) > len(w): core = core[len(w):]; break
         else: break
     out = []
+    if "petrolimex" in full and full.index("petrolimex") + 1 < len(full):      # vd. «Vận tải và dịch vụ Petrolimex Nghệ Tĩnh» -> petrolimexnghetinh
+        out.append("petrolimex" + "".join(full[full.index("petrolimex") + 1:]))
     for c in ("".join(core), "".join(full)):       # chỉ tên đầy đủ: ghép vài chữ cuối dễ trùng công ty khác (vd. "thanhan")
         if 4 <= len(c) <= 40 and c not in out: out.append(c)
     return out
@@ -839,6 +935,11 @@ PLX_POST_JS = r"""async ({val, so}) => {
 
 
 def plx_open(pg, info):
+    info.pop("_plx_via", None)
+    if info.get("_plx_vnpt"):          # XML ghi VNPT: nhiều đơn vị Petrolimex (vd. vận tải) lập hóa đơn trên trang VNPT riêng
+        try:
+            img = vnpt_open(pg, info); info["_plx_via"] = "vnpt"; return img
+        except LoiTai: pass
     _goto(pg, PLX_URL + "/")
     try: pg.wait_for_selector("#SearchformByInfor", state="attached", timeout=20000)
     except Exception: raise LoiTai("không mở được trang tra cứu Petrolimex")
@@ -849,6 +950,7 @@ def plx_open(pg, info):
 
 
 def plx_submit(pg, info, val):
+    if info.get("_plx_via") == "vnpt": return vnpt_submit(pg, info, val)
     r = pg.evaluate(PLX_POST_JS, {"val": val, "so": info["so"]})
     if r.get("err"): raise LoiTai("Petrolimex: " + r["err"])
     if r.get("none"):         # trang không báo riêng: gõ sai mã hoặc không có hóa đơn đều trả danh sách rỗng
@@ -868,14 +970,116 @@ def plx_submit(pg, info, val):
 
 
 def plx_refresh(pg, info):
-    return _new_img(pg, PLX_IMG)
+    return _new_img(pg, VNPT_IMG if info.get("_plx_via") == "vnpt" else PLX_IMG)
+
+
+# ── FAST e-Invoice (0100727825): einvoice.fast.com.vn, mã tra cứu = KeySearch trong XML + captcha ảnh.
+#    File PDF chỉ cho lấy MỘT lần sau mỗi lần tra (lấy lần 2 ra rỗng), nên tool tự gọi, không để trang tự mở.
+FAST_URL = "https://einvoice.fast.com.vn/index.aspx?c="
+FAST_IMG = "#QueryExtender_Image"
+FAST_JS = """async ({code, val}) => {
+  const q = window.$find ? $find('QueryExtender') : null;
+  const enc = s => (q && q.U$) ? q.U$(s) : btoa(unescape(encodeURIComponent(s)));
+  const w = (q && q.W$) ? (q.W$() || '') : '';
+  const u = './AppHandler/EInvoiceQuery.ashx';
+  const r = await fetch(u + '?p=' + enc(code) + '&t=2&c=' + encodeURIComponent(val) + '&r=' + Date.now() + w, {method: 'POST', credentials: 'include'});
+  const t = await r.text(); let a = null; try { a = JSON.parse(t); } catch (e) {}
+  const o = Array.isArray(a) ? a[0] : a;
+  if (!o) return {err: 'trang FAST trả dữ liệu lạ (mã ' + r.status + ')'};
+  if (String(o.error) === '0') return {sai: true};
+  if (String(o.error) !== '1' || !o.fileName) return {err: 'FAST không tìm thấy hóa đơn theo mã KeySearch trong XML' + (o.message ? ' (' + o.message + ')' : '')};
+  const d = await fetch(u + '?p=' + enc(o.fileName) + '&t=4&c=' + encodeURIComponent(val) + '&n=' + encodeURIComponent(o.invoice || '') + '&r=' + Date.now() + w, {credentials: 'include'});
+  const b = new Uint8Array(await d.arrayBuffer()); let x = '';
+  for (let i = 0; i < b.length; i += 32768) x += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+  return {status: d.status, b64: btoa(x)};
+}"""
+
+
+def fast_open(pg, info):
+    try:
+        _goto(pg, FAST_URL + quote(info["code"], safe=""))
+        pg.wait_for_selector(FAST_IMG, state="attached", timeout=20000)
+    except Exception: raise LoiTai("không mở được trang tra cứu FAST (einvoice.fast.com.vn)")
+    return _shot(pg, FAST_IMG)
+
+
+def fast_submit(pg, info, val):
+    r = pg.evaluate(FAST_JS, {"code": info["code"], "val": val.strip()})
+    if r.get("sai"): return "sai", fast_open(pg, info)
+    if r.get("err"): raise LoiTai(r["err"])
+    data = base64.b64decode(r.get("b64") or "")
+    if r.get("status") != 200 or not data: raise LoiTai(f"FAST không trả file PDF (mã {r.get('status')})")
+    return "ok", data
+
+
+def fast_refresh(pg, info):
+    return fast_open(pg, info)
+
+
+# ── Thế Giới Di Động / Điện Máy Xanh (0306731335): hddt.thegioididong.com, tra theo SĐT người mua + số HĐ + captcha ảnh.
+#    Lấy link «Xem hóa đơn» (PDF gốc); bỏ qua «Tải hóa đơn chuyển đổi» (bản chuyển đổi, chỉ cho tải một lần).
+TGDD_URL = "https://hddt.thegioididong.com"
+TGDD_IMG = "img[src*='getcaptchaimage' i]"
+TGDD_JS = """async ({phone, so, val}) => {
+  const r = await fetch('/Home/ListInvoice', {method: 'POST', credentials: 'include',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+    body: new URLSearchParams({phone, invoiceNum: so, captcha: val, isCallFromAuto: ''})});
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+  if (j && j._error) return {msg: String(j._error)};
+  const h = (j && typeof j === 'object') ? (j.html || j.data || j._html || JSON.stringify(j)) : t;
+  const doc = new DOMParser().parseFromString(h, 'text/html');
+  const rows = [...doc.querySelectorAll('tr')].filter(tr => tr.querySelector('a[href*="XemHoaDon" i]'));
+  const n = String(so).replace(/^0+/, '') || '0';
+  const row = rows.find(tr => (tr.textContent.match(/\\d+/g) || []).some(x => (x.replace(/^0+/, '') || '0') === n)) || (rows.length === 1 ? rows[0] : null);
+  const a = row ? row.querySelector('a[href*="XemHoaDon" i]') : doc.querySelector('a[href*="XemHoaDon" i]');
+  if (!a) return {none: true, txt: doc.body ? doc.body.textContent.replace(/\\s+/g, ' ').trim().slice(0, 150) : ''};
+  const d = await fetch(a.getAttribute('href'), {credentials: 'include'});
+  const b = new Uint8Array(await d.arrayBuffer()); let x = '';
+  for (let i = 0; i < b.length; i += 32768) x += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+  return {status: d.status, b64: btoa(x)};
+}"""
+
+
+def _tgdd_img(pg):
+    pg.evaluate("s => { const i = document.querySelector(s); if (i) i.src = '/home/getcaptchaimage?prefix=' + Math.random().toString(36).slice(2); }", TGDD_IMG)
+    pg.wait_for_timeout(300)
+    return _shot(pg, TGDD_IMG)
+
+
+def tgdd_open(pg, info):
+    try:
+        _goto(pg, TGDD_URL + "/")
+        pg.wait_for_selector(TGDD_IMG, state="attached", timeout=20000)
+    except Exception: raise LoiTai("không mở được trang tra cứu Thế Giới Di Động (hddt.thegioididong.com)")
+    try:
+        pg.fill("#phone", info["code"]); pg.fill("#billNum", (info["so"] or "").lstrip("0"))
+    except Exception: pass
+    return _shot(pg, TGDD_IMG)
+
+
+def tgdd_submit(pg, info, val):
+    r = pg.evaluate(TGDD_JS, {"phone": info["code"], "so": (info["so"] or "").lstrip("0") or "0", "val": val.strip()})
+    if r.get("msg"):
+        if re.search(r"mã xác nhận|captcha", r["msg"], re.I): return "sai", _tgdd_img(pg)
+        raise LoiTai("Thế Giới Di Động: " + r["msg"])
+    if r.get("none"): raise LoiTai("Thế Giới Di Động không tìm thấy hóa đơn theo SĐT người mua + số hóa đơn" + (f" ({r['txt']})" if r.get("txt") else ""))
+    data = base64.b64decode(r.get("b64") or "")
+    if r.get("status") != 200 or data[:5] != b"%PDF-": raise LoiTai(f"Thế Giới Di Động không trả file PDF (mã {r.get('status')})")
+    try: _tgdd_img(pg)
+    except Exception: pass
+    return "ok", data
+
+
+def tgdd_refresh(pg, info):
+    return _tgdd_img(pg)
 
 
 def is_petrolimex(ten):
     return "petrolimex" in _khong_dau(ten).replace(" ", "")
 
 
-CAP_FLOWS = {"vnpt": (vnpt_open, vnpt_submit, vnpt_refresh), "easyinvoice": (ei_open, ei_submit, ei_refresh), "petrolimex": (plx_open, plx_submit, plx_refresh)}
+CAP_FLOWS = {"vnpt": (vnpt_open, vnpt_submit, vnpt_refresh), "easyinvoice": (ei_open, ei_submit, ei_refresh), "petrolimex": (plx_open, plx_submit, plx_refresh),
+             "fast": (fast_open, fast_submit, fast_refresh), "tgdd": (tgdd_open, tgdd_submit, tgdd_refresh)}
 
 
 # ───────────── Viettel (kéo thanh trượt), HT (tick reCAPTCHA): người dùng tự làm trong cửa sổ Chrome ─────────────
@@ -1045,11 +1249,22 @@ def la_ban_tu_tao(rd):
         return False
 
 
-def gop_pdf(items, out_dir, html_to_pdf, log=print):
+def gop_pdf(items, out_dir, html_to_pdf, log=print, sheet="Bảng kê hóa đơn"):
     """Gộp PDF của các hóa đơn (mỗi item có 'pdfp' = đường dẫn PDF, 'goc' = True nếu là PDF gốc) thành 1 file theo thứ tự ngày.
     html_to_pdf(html_path, pdf_path) dựng trang cuối. -> dict kết quả."""
     from pypdf import PdfReader, PdfWriter
     import tempfile, shutil
+    # Hóa đơn không có XML (ngân hàng, Petrolimex...): ngày suy từ tên file sớm hơn 1 ngày -> lấy Ngày lập trong Bảng kê
+    bk = {}
+    for x in items:
+        xp = x.get("path")
+        if (xp and Path(xp).exists()) or not x.get("pdfp"): continue
+        d = Path(x["pdfp"]).parent
+        if d not in bk:
+            try: bk[d] = excel_read_rows(d, sheet)
+            except Exception: bk[d] = {}
+        ng = (bk[d].get(x.get("file") or Path(x["pdfp"]).stem) or {}).get("ngay")
+        if ng: x["ngay"] = ng
     items = gop_sap_xep([x for x in items if x.get("ngay") or x.get("pdfp")])
     if not items: raise LoiTai("không có hóa đơn nào để gộp")
     ngays = sorted(x["ngay"][:10] for x in items if re.match(r"^\d{4}-\d{2}-\d{2}", x.get("ngay") or ""))
@@ -1137,6 +1352,17 @@ def excel_read_status(folder, sheet):
     return st, names
 
 
+def _ngay_iso(v):
+    """Ô Ngày lập trong Excel (kiểu ngày, hoặc chữ dd/mm/yyyy, yyyy-mm-dd) -> 'YYYY-MM-DD' hoặc ''."""
+    if v is None or v == "": return ""
+    if hasattr(v, "strftime"): return v.strftime("%Y-%m-%d")
+    t = str(v).strip()
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", t)
+    if m: return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", t)
+    return m.group(0) if m else ""
+
+
 def excel_read_rows(folder, sheet):
     """{tên file: {mau, kh, so, ngay, mstb, tenb}} từ Bảng kê (dùng cho hóa đơn không có XML, vd. hóa đơn ký hiệu K)."""
     from openpyxl import load_workbook
@@ -1148,11 +1374,13 @@ def excel_read_rows(folder, sheet):
             it = wb[sheet].iter_rows(values_only=True)
             hdr = [str(x or "").strip() for x in next(it, [])]
             if "Tên file" not in hdr: wb.close(); continue
-            ix = {k: (hdr.index(k) if k in hdr else None) for k in ("Tên file", "Mẫu số", "Ký hiệu", "Số hóa đơn", "MST người bán", "Tên người bán")}
+            ix = {k: (hdr.index(k) if k in hdr else None) for k in ("Tên file", "Mẫu số", "Ký hiệu", "Số hóa đơn", "MST người bán", "Tên người bán", "Ngày lập")}
             g = lambda row, k: (str(row[ix[k]]).strip() if ix[k] is not None and ix[k] < len(row) and row[ix[k]] is not None else "")
             for row in it:
                 f = g(row, "Tên file")
-                if f: out[f] = {"mau": g(row, "Mẫu số"), "kh": g(row, "Ký hiệu"), "so": g(row, "Số hóa đơn"), "mstb": g(row, "MST người bán"), "tenb": g(row, "Tên người bán")}
+                if f:
+                    nl = row[ix["Ngày lập"]] if ix["Ngày lập"] is not None and ix["Ngày lập"] < len(row) else None
+                    out[f] = {"mau": g(row, "Mẫu số"), "kh": g(row, "Ký hiệu"), "so": g(row, "Số hóa đơn"), "mstb": g(row, "MST người bán"), "tenb": g(row, "Tên người bán"), "ngay": _ngay_iso(nl)}
             wb.close()
         except Exception: continue
     return out

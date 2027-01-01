@@ -1,8 +1,8 @@
 {
- "ban": 4,
+ "ban": 5,
  "app_api": 1,
- "sha256": "d1ae5de6850ddad5e46ae1a412eebdeb49170fecc540c3147d0a6aa8cd6bad0b",
- "ky": "af43e11f4cf0fc2ee39705c44a90f4e6c8a4e5f6df891e837c852536ff06d547432830f14ead2ef9744cd417d054e0d4ebd586f6be7d19b2647dcd25f5f0f707",
- "ngay": "01/01/2027 15:50",
- "ghi_chu": "IPOS"
+ "sha256": "e1a5822d4e914721b8ca97e297aba88f1cf8fa2040a764abd7be714c5d611912",
+ "ky": "249e00b48a79516f7cc9a6d09e27a4dea0956a9b7f2e366b04cc4c806405fe330085b71ebeda28390f44de1f69d231b997108401e444c24c2f3e14bae6b82b07",
+ "ngay": "01/01/2027 23:00",
+ "ghi_chu": ""
 }
