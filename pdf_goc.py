@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 CFG_VER = 1
-BAN = 3                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
+BAN = 4                                                    # số bản của phần PDF gốc (dang-cap-nhat.bat tự tăng khi phát hành)
 AUTO = {"misa", "bkav", "minvoice", "ipos"}                 # tải tự động, không cần captcha
 CAPTCHA = {"vnpt", "easyinvoice", "viettel", "ht", "petrolimex"}           # cần người dùng giải captcha (giai đoạn 2, 3)
 TEN_NGAN = {"misa": "MISA", "bkav": "BKAV", "minvoice": "M-invoice", "ipos": "iPOS", "vnpt": "VNPT", "easyinvoice": "EasyInvoice", "viettel": "Viettel", "ht": "HT", "petrolimex": "Petrolimex", "fptshop": "FPT Shop"}
@@ -474,22 +474,60 @@ def get_minvoice(pg, info):
     return data
 
 
-IPOS_JS = """async ({id, pattern, serial}) => {
+IPOS_JS = """async ({id, fkey, pattern, serial, cho}) => {
   const j = (u, m, b) => fetch(u, {method: m, headers: {'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest'}, body: JSON.stringify(b)}).then(r => r.json());
-  try { await fetch('/Invoice/InvPreview/', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'}, body: new URLSearchParams({invid: id, pattern, serial})}); } catch (e) {}
-  let s = null, m = null;
-  for (let lan = 0; lan < 3 && !m; lan++) {          // máy chủ iPOS đôi khi báo FAILED khi tạo file: thử lại tối đa 3 lần
-    if (lan) await new Promise(r => setTimeout(r, 4000));
-    const d = await j('/Invoice/DownloadPDF', 'PUT', {Pattern: pattern, Serial: serial, TaxCode: 'false', invIDs: id});
-    if (!d || !d.FileName) { s = d; continue; }
-    for (let i = 0; i < 24; i++) { await new Promise(r => setTimeout(r, 1500)); s = await j('/Invoice/isCreatedFile', 'POST', {fileName: d.FileName}); if (s && s.Status !== 'RUNNING') break; }
-    m = ((s && s.Messages) || '').match(/href=['"]([^'"]+)/);
+  const d = await j('/Invoice/DownloadPDF', 'PUT', {Pattern: pattern, Serial: serial, Fkey: fkey, TaxCode: 'false', invIDs: id});
+  if (!d || d.Status !== true || !d.FileName) return {err: 'iPOS không cho tải file PDF: ' + ((d && d.FileName) || JSON.stringify(d)).slice(0, 150)};
+  const het = Date.now() + cho * 1000; let s = null, m = null;
+  while (Date.now() < het) {
+    await new Promise(r => setTimeout(r, 1500));
+    s = await j('/Invoice/isCreatedFile', 'POST', {fileName: d.FileName});
+    if (s && s.Status !== 'RUNNING') break;
   }
-  if (!m) return {err: (s && s.Status === 'FAILED') ? 'máy chủ iPOS báo lỗi khi tạo file PDF (đã thử 3 lần; đây là lỗi phía iPOS, thử lại sau)' : 'iPOS chưa tạo xong file PDF: ' + JSON.stringify(s).slice(0, 200)};
+  m = ((s && s.Messages) || '').match(/href=['"]([^'"]+)/);
+  if (!m) return {err: (s && s.Status === 'FAILED') ? 'máy chủ iPOS báo lỗi khi tạo file PDF' : 'iPOS tạo file PDF quá lâu (quá ' + cho + ' giây)'};
   const r = await fetch(m[1]); const b = new Uint8Array(await r.arrayBuffer()); let x = '';
   for (let i = 0; i < b.length; i += 32768) x += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
   return {status: r.status, b64: btoa(x)};
 }"""
+
+IPOS_XEM_JS = """async ({id, fkey, pattern, serial}) => {
+  const r = await fetch('/Invoice/InvPreview/', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+                        body: new URLSearchParams({invid: id, fkey, pattern, serial})});
+  const d = await r.json();
+  return {ok: !!(d && d.success !== false && d.data), html: (d && d.data) || '', msg: (d && d.messages) || ''};
+}"""
+
+
+def ipos_args(html):
+    """Tham số nút xem hóa đơn. Mẫu mới (từ 12/2026): ajxCall4Portal(invid, fkey, pattern, serial, ...); mẫu cũ: (invid, pattern, serial, ...)."""
+    m = re.search(r"ajxCall4Portal\(([^)]*)\)", html)
+    if not m: return None
+    a = re.findall(r"'([^']*)'", m.group(1))
+    if len(a) >= 4: return {"id": a[0], "fkey": a[1], "pattern": a[2], "serial": a[3]}
+    if len(a) == 3: return {"id": a[0], "fkey": "", "pattern": a[1], "serial": a[2]}
+    return None
+
+
+def html_sang_pdf(pg, html):
+    """In HTML ra PDF A4 bằng chính Chrome đang mở (lệnh in của Chrome, chạy được cả khi cửa sổ hiện)."""
+    p2 = pg.context.new_page()
+    try:
+        p2.set_content(html, wait_until="load", timeout=60000)
+        p2.wait_for_timeout(500)
+        try: p2.set_viewport_size({"width": 600, "height": 900})       # khung hẹp: bề rộng trang = bề rộng thật của mẫu hóa đơn
+        except Exception: pass
+        p2.wait_for_timeout(200)
+        rong = p2.evaluate("() => document.documentElement.scrollWidth") or 794
+        le = 0.3; vua = (8.27 - 2 * le) * 96               # bề ngang in được của khổ A4 (px)
+        ti_le = max(0.5, min(1.0, vua / rong))             # mẫu hóa đơn rộng hơn A4 thì thu nhỏ cho vừa, không bị mất mép phải
+        cdp = pg.context.new_cdp_session(p2)
+        r = cdp.send("Page.printToPDF", {"printBackground": True, "paperWidth": 8.27, "paperHeight": 11.69, "scale": ti_le,
+                                         "marginTop": le, "marginBottom": le, "marginLeft": le, "marginRight": le})
+        return base64.b64decode(r["data"])
+    finally:
+        try: p2.close()
+        except Exception: pass
 
 
 def get_ipos(pg, info):
@@ -500,14 +538,20 @@ def get_ipos(pg, info):
     with pg.expect_navigation(timeout=45000, wait_until="domcontentloaded"):
         pg.click("form:has(#key) button[type=submit]")
     html = pg.content()
-    m = re.search(r"ajxCall4Portal\(\s*'([^']+)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'", html)
-    if not m:
+    a = ipos_args(html)
+    if not a:
         if re.search(r"captcha", html, re.I) and re.search(r"không hợp lệ|thất bại", html, re.I): raise CanCaptcha("iPOS đòi xác minh captcha")
         raise LoiTai("iPOS không tìm thấy hóa đơn theo mã trong XML")
-    r = pg.evaluate(IPOS_JS, {"id": m.group(1), "pattern": m.group(2), "serial": m.group(3)})
-    if r.get("err"): raise LoiTai(r["err"])
-    if r.get("status") != 200: raise LoiTai(f"iPOS trả lỗi {r.get('status')}")
-    return base64.b64decode(r["b64"])
+    if not a["fkey"]: a["fkey"] = info["code"]
+    r = pg.evaluate(IPOS_JS, dict(a, cho=40))
+    if not r.get("err") and r.get("status") == 200: return base64.b64decode(r["b64"])
+    loi = r.get("err") or f"iPOS trả lỗi {r.get('status')}"
+    # Nút "Tải PDF" của iPOS hay bị kẹt ở bước tạo file: in bản xem hóa đơn (đúng mẫu của iPOS) ra PDF
+    x = pg.evaluate(IPOS_XEM_JS, a)
+    if not x.get("ok") or "<" not in x.get("html", ""): raise LoiTai(loi + "; xem hóa đơn cũng không được" + (f" ({x.get('msg')})" if x.get("msg") else ""))
+    data = html_sang_pdf(pg, x["html"])
+    info["_ipos_in"] = loi
+    return data
 
 
 GETTERS = {"misa": get_misa, "bkav": get_bkav, "minvoice": get_minvoice, "ipos": get_ipos}
@@ -959,6 +1003,89 @@ def man_poll(pg, info):
 
 
 MAN_FLOWS = {"viettel": viettel_open, "ht": ht_open}
+
+
+# ───────────── Gộp PDF hóa đơn thành một file để in ─────────────
+def _so_int(v):
+    try: return int(re.sub(r"\D", "", str(v or "")) or 0)
+    except ValueError: return 0
+
+
+def gop_sap_xep(items):
+    """Thứ tự in: ngày hóa đơn (cũ -> mới), rồi tên người bán, rồi số hóa đơn."""
+    return sorted(items, key=lambda x: (x.get("ngay") or "9999-99-99", unicodedata.normalize("NFC", (x.get("tenb") or "")).lower(), x.get("kh") or "", _so_int(x.get("so"))))
+
+
+def gop_trang_cuoi_html(tong, n_goc, ds, ten_file):
+    """Trang cuối: liệt kê hóa đơn không phải PDF gốc (bản tool tự tạo hoặc không có PDF)."""
+    import html as H
+    def d(v):
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", v or "")
+        return f"{m.group(3)}/{m.group(2)}/{m.group(1)}" if m else (v or "")
+    rows = "".join(f"<tr><td>{i}</td><td>{d(x.get('ngay'))}</td><td>{H.escape(x.get('kh') or '')}</td><td>{H.escape(str(x.get('so') or '').lstrip('0') or '0')}</td>"
+                   f"<td>{H.escape(x.get('tenb') or x.get('file') or '')}</td><td>{H.escape(x['_gop_ghi'])}</td></tr>" for i, x in enumerate(ds, 1))
+    n_tt = sum(1 for x in ds if x["_gop_loai"] == "tu_tao"); n_th = len(ds) - n_tt
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+body{{font-family:Arial,sans-serif;font-size:11.5px;color:#111}} h1{{font-size:16px;margin:0 0 6px}} p{{margin:4px 0}}
+table{{border-collapse:collapse;width:100%;margin-top:10px}} th,td{{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top}} th{{background:#eee}}
+</style></head><body><h1>Danh sách hóa đơn không phải PDF gốc trong file gộp</h1>
+<p>File: {H.escape(ten_file)}</p>
+<p>Tổng {tong} hóa đơn: {n_goc} PDF gốc của người bán, {n_tt} bản tool tự tạo từ dữ liệu trang thuế, {n_th} không có file PDF (không có trong file gộp).</p>
+<table><tr><th>STT</th><th>Ngày</th><th>Ký hiệu</th><th>Số</th><th>Người bán</th><th>Ghi chú</th></tr>{rows}</table></body></html>"""
+
+
+def la_ban_tu_tao(rd):
+    """PDF do chính tool dựng (từ XML hoặc dữ liệu trang thuế) có dòng ghi chú riêng; PDF khác coi là bản của người bán."""
+    try:
+        idx = {0, len(rd.pages) - 1}
+        t = unicodedata.normalize("NFC", " ".join((rd.pages[i].extract_text() or "") for i in idx))
+        t = re.sub(r"\s+", " ", t).lower()
+        return "dựng từ file xml" in t or "do tool dựng lại" in t
+    except Exception:
+        return False
+
+
+def gop_pdf(items, out_dir, html_to_pdf, log=print):
+    """Gộp PDF của các hóa đơn (mỗi item có 'pdfp' = đường dẫn PDF, 'goc' = True nếu là PDF gốc) thành 1 file theo thứ tự ngày.
+    html_to_pdf(html_path, pdf_path) dựng trang cuối. -> dict kết quả."""
+    from pypdf import PdfReader, PdfWriter
+    import tempfile, shutil
+    items = gop_sap_xep([x for x in items if x.get("ngay") or x.get("pdfp")])
+    if not items: raise LoiTai("không có hóa đơn nào để gộp")
+    ngays = sorted(x["ngay"][:10] for x in items if re.match(r"^\d{4}-\d{2}-\d{2}", x.get("ngay") or ""))
+    ten = f"pdf_goc_gop_{ngays[0]}_{ngays[-1]}.pdf" if ngays else "pdf_goc_gop.pdf"
+    out = Path(out_dir) / ten
+    w = PdfWriter(); ds = []; n_goc = 0; trang = 0
+    for x in items:
+        p = Path(x["pdfp"]) if x.get("pdfp") else None
+        if not p or not p.exists():
+            x["_gop_loai"] = "thieu"; x["_gop_ghi"] = "Không có file PDF"; ds.append(x); continue
+        try:
+            rd = PdfReader(str(p))
+            for pg in rd.pages: w.add_page(pg)
+            trang += len(rd.pages)
+        except Exception as e:
+            log(f"Gộp PDF: không đọc được {p.name} ({type(e).__name__}: {str(e)[:100]})")
+            x["_gop_loai"] = "thieu"; x["_gop_ghi"] = "File PDF bị lỗi, không đọc được"; ds.append(x); continue
+        if x.get("goc") or not la_ban_tu_tao(rd): n_goc += 1
+        else: x["_gop_loai"] = "tu_tao"; x["_gop_ghi"] = "Bản tool tự tạo (không phải PDF gốc)"; ds.append(x)
+    if trang == 0: raise LoiTai("không có file PDF nào để gộp. Hãy tải PDF gốc hoặc dựng PDF từ XML trước")
+    if ds:
+        tmp = Path(tempfile.mkdtemp(prefix="hddt_gop_"))
+        try:
+            h = tmp / "trang_cuoi.html"; h.write_text(gop_trang_cuoi_html(len(items), n_goc, ds, ten), encoding="utf-8")
+            pc = tmp / "trang_cuoi.pdf"; html_to_pdf(h, pc)
+            rd = PdfReader(str(pc))
+            for pg in rd.pages: w.add_page(pg)
+            trang += len(rd.pages)
+        finally: shutil.rmtree(tmp, ignore_errors=True)
+    buf = io.BytesIO()
+    try: w.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    except Exception: pass
+    w.write(buf)
+    save_atomic(out, buf.getvalue())
+    n_tt = sum(1 for x in ds if x["_gop_loai"] == "tu_tao")
+    return {"file": str(out), "ten": ten, "tong": len(items), "goc": n_goc, "tu_tao": n_tt, "thieu": len(ds) - n_tt, "trang": trang, "kb": len(buf.getvalue()) // 1024}
 
 
 # ───────────── Cột "PDF gốc" trong Excel ─────────────

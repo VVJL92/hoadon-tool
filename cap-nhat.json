@@ -1,8 +1,8 @@
 {
- "ban": 3,
+ "ban": 4,
  "app_api": 1,
- "sha256": "2ef5e83427d6e7e7ca89103b80c35cbff8b83826ca70101a56512c4242772447",
- "ky": "69afe17f3c2236dcefafbf40f2c71e69562fcd1b5968c9eb6b83bb4e56d7cff52b60881f3bcbfdef6d325c2a037bba1ec1d76fc5806282ae7503600e89167c06",
- "ngay": "25/12/2026 15:36",
- "ghi_chu": "Minvoice"
+ "sha256": "d1ae5de6850ddad5e46ae1a412eebdeb49170fecc540c3147d0a6aa8cd6bad0b",
+ "ky": "af43e11f4cf0fc2ee39705c44a90f4e6c8a4e5f6df891e837c852536ff06d547432830f14ead2ef9744cd417d054e0d4ebd586f6be7d19b2647dcd25f5f0f707",
+ "ngay": "01/01/2027 15:50",
+ "ghi_chu": "IPOS"
 }
